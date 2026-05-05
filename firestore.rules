@@ -1,0 +1,105 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // Entities Validation
+    function isValidUser(data) {
+      return data.keys().hasAll(['name', 'email', 'balance', 'income', 'expenses', 'createdAt']) &&
+             data.keys().size() == 6 &&
+             data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+             data.email is string && data.email.matches('^[^@]+@[^@]+\\.[^@]+$') &&
+             data.balance is number &&
+             data.income is number &&
+             data.expenses is number &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll(['userId', 'type', 'category', 'amount', 'date', 'status']) &&
+             data.keys().size() >= 6 &&
+             data.userId == request.auth.uid &&
+             data.type in ['income', 'expense'] &&
+             data.category is string &&
+             data.amount is number && data.amount > 0 &&
+             data.date is timestamp &&
+             data.status in ['completed', 'pending', 'failed'];
+    }
+
+    function isValidCard(data) {
+      return data.keys().hasAll(['userId', 'number', 'holder', 'expiry', 'cvv', 'type', 'isFrozen']) &&
+             data.keys().size() == 7 &&
+             data.userId == request.auth.uid &&
+             data.number is string && data.number.size() == 19 && // 16 digits + 3 spaces
+             data.holder is string && data.holder.size() > 0 &&
+             data.expiry is string && data.expiry.size() == 5 &&
+             data.cvv is string && data.cvv.size() == 3 &&
+             data.type is string &&
+             data.isFrozen is bool;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['userId', 'title', 'message', 'time', 'read', 'type']) &&
+             data.keys().size() == 6 &&
+             data.userId == request.auth.uid &&
+             data.title is string &&
+             data.message is string &&
+             data.time is string &&
+             data.read is bool &&
+             data.type in ['info', 'success', 'warning', 'error'];
+    }
+
+    // Matches
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUser(request.resource.data);
+      allow update: if isOwner(userId) && isValidUser(request.resource.data) &&
+                      request.resource.data.email == resource.data.email &&
+                      request.resource.data.createdAt == resource.data.createdAt;
+
+      match /transactions/{transactionId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidTransaction(request.resource.data) && isValidId(transactionId);
+        allow update: if isOwner(userId) && isValidTransaction(request.resource.data) &&
+                        request.resource.data.userId == resource.data.userId &&
+                        request.resource.data.amount == resource.data.amount;
+      }
+
+      match /cards/{cardId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidCard(request.resource.data) && isValidId(cardId);
+        allow update: if isOwner(userId) && isValidCard(request.resource.data) &&
+                        request.resource.data.userId == resource.data.userId &&
+                        request.resource.data.number == resource.data.number;
+        allow delete: if isOwner(userId);
+      }
+
+      match /notifications/{notificationId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidNotification(request.resource.data) && isValidId(notificationId);
+        allow update: if isOwner(userId) && isValidNotification(request.resource.data) &&
+                        request.resource.data.userId == resource.data.userId;
+        allow delete: if isOwner(userId);
+      }
+    }
+  }
+}
